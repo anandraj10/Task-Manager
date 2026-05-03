@@ -1,5 +1,5 @@
 import { Response } from 'express';
-import { Prisma, PrismaClient, Priority, TaskStatus } from '@prisma/client';
+import { Prisma, PrismaClient, Priority, ProjectStatus, TaskStatus } from '@prisma/client';
 import { AuthRequest, TaskInput } from '../types';
 import { sendResponse } from '../utils/helpers';
 import { AppError } from '../middleware/errorHandler';
@@ -28,6 +28,12 @@ const taskDetailsInclude = {
     }
   }
 } satisfies Prisma.TaskInclude;
+
+const ensureProjectOpen = (status: ProjectStatus, message = 'This project is closed') => {
+  if (status === ProjectStatus.CLOSED) {
+    throw new AppError(400, message);
+  }
+};
 
 const getTaskAccessState = async (taskId: string, userId: string) => {
   const task = await prisma.task.findUnique({
@@ -205,9 +211,10 @@ export const createTask = async (req: AuthRequest, res: Response) => {
     }
 
     const project = await getProjectWithAccess(projectId, userId);
+    ensureProjectOpen(project.status, 'Closed projects cannot accept new tasks');
 
-    if (assignedUserIds !== undefined && project.adminId !== userId) {
-      throw new AppError(403, 'Only the project admin can assign users to a task');
+    if (project.adminId !== userId) {
+      throw new AppError(403, 'Only the project admin can create tasks');
     }
 
     const validAssignedUserIds = await validateAssignedUsers(projectId, project.adminId, assignedUserIds);
@@ -291,8 +298,9 @@ export const updateTask = async (req: AuthRequest, res: Response) => {
     const userId = req.user.id;
     const { title, description, status, priority, assignedUserIds, dueDate }: TaskInput = req.body;
 
-    const { task, isProjectAdmin, isCreator, isAssignee } = await getTaskAccessState(taskId, userId);
-    const canUpdate = isCreator || isAssignee || isProjectAdmin;
+    const { task, isProjectAdmin } = await getTaskAccessState(taskId, userId);
+    const canUpdate = isProjectAdmin;
+    ensureProjectOpen(task.project.status, 'Closed projects cannot update tasks');
 
     if (!canUpdate) {
       throw new AppError(403, 'You do not have permission to update this task');
@@ -364,6 +372,7 @@ export const updateTaskStatus = async (req: AuthRequest, res: Response) => {
 
     const { task, isProjectMember } = await getTaskAccessState(taskId, userId);
     const canUpdate = isProjectMember;
+    ensureProjectOpen(task.project.status, 'Closed projects cannot update task status');
 
     if (!canUpdate) {
       throw new AppError(403, 'You do not have permission to update this task');
@@ -413,7 +422,8 @@ export const deleteTask = async (req: AuthRequest, res: Response) => {
       throw new AppError(404, 'Task not found');
     }
 
-    const canDelete = task.createdBy === userId || task.project.adminId === userId;
+    const canDelete = task.project.adminId === userId;
+    ensureProjectOpen(task.project.status, 'Closed projects cannot delete tasks');
 
     if (!canDelete) {
       throw new AppError(403, 'You do not have permission to delete this task');
@@ -447,7 +457,8 @@ export const addTaskComment = async (req: AuthRequest, res: Response) => {
       throw new AppError(400, 'Comment is required');
     }
 
-    const { isProjectMember } = await getTaskAccessState(taskId, userId);
+    const { task, isProjectMember } = await getTaskAccessState(taskId, userId);
+    ensureProjectOpen(task.project.status, 'Closed projects cannot accept new comments');
 
     if (!isProjectMember) {
       throw new AppError(403, 'You do not have permission to comment on this task');
@@ -460,12 +471,12 @@ export const addTaskComment = async (req: AuthRequest, res: Response) => {
       newValue: comment
     });
 
-    const task = await prisma.task.findUnique({
+    const updatedTask = await prisma.task.findUnique({
       where: { id: taskId },
       include: taskDetailsInclude
     });
 
-    res.status(201).json(sendResponse(true, 'Comment added successfully', task));
+    res.status(201).json(sendResponse(true, 'Comment added successfully', updatedTask));
   } catch (error: any) {
     if (error instanceof AppError) {
       res.status(error.statusCode).json(sendResponse(false, error.message, undefined, error.message));

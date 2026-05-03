@@ -64,6 +64,9 @@ const addTeamMember = async (req, res) => {
         if (project.adminId !== req.user.id) {
             throw new errorHandler_1.AppError(403, 'Only project admin can add team members');
         }
+        if (project.status === client_1.ProjectStatus.CLOSED) {
+            throw new errorHandler_1.AppError(400, 'Closed projects cannot be changed');
+        }
         const userExists = await prisma.user.findUnique({
             where: { id: userId }
         });
@@ -115,6 +118,9 @@ const removeTeamMember = async (req, res) => {
         }
         if (project.adminId !== req.user.id) {
             throw new errorHandler_1.AppError(403, 'Only project admin can remove team members');
+        }
+        if (project.status === client_1.ProjectStatus.CLOSED) {
+            throw new errorHandler_1.AppError(400, 'Closed projects cannot be changed');
         }
         const member = await prisma.teamMember.findFirst({
             where: { projectId, userId }

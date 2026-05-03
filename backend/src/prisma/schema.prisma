@@ -26,6 +26,7 @@ model User {
   taskAssignments TaskAssignment[]
   createdTasks    Task[]           @relation("TaskCreator")
   taskHistory     TaskHistory[]
+  projectComments ProjectComment[] @relation("ProjectCommentAuthor")
 
   @@map("users")
 }
@@ -36,6 +37,8 @@ model Project {
   name        String
   description String?
   adminId     String
+  status      ProjectStatus @default(OPEN)
+  closedAt    DateTime?
   createdAt   DateTime     @default(now())
   updatedAt   DateTime     @updatedAt
 
@@ -43,6 +46,7 @@ model Project {
   admin         User         @relation("ProjectAdmin", fields: [adminId], references: [id], onDelete: Cascade)
   teamMembers   TeamMember[]
   tasks         Task[]
+  comments      ProjectComment[]
 
   @@map("projects")
 }
@@ -115,6 +119,20 @@ model TaskHistory {
   @@map("task_history")
 }
 
+model ProjectComment {
+  id        String   @id @default(cuid())
+  projectId String
+  authorId  String
+  content   String
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  project   Project  @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  author    User     @relation("ProjectCommentAuthor", fields: [authorId], references: [id], onDelete: Cascade)
+
+  @@map("project_comments")
+}
+
 enum Role {
   ADMIN
   MEMBER
@@ -131,4 +149,9 @@ enum Priority {
   MEDIUM
   HIGH
   URGENT
+}
+
+enum ProjectStatus {
+  OPEN
+  CLOSED
 }

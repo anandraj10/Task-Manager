@@ -55,6 +55,9 @@ export const projectAPI = {
   getById: (id: string) => api.get(`/projects/${id}`),
   update: (id: string, data: { name?: string; description?: string }) =>
     api.put(`/projects/${id}`, data),
+  close: (id: string) => api.patch(`/projects/${id}/close`),
+  addComment: (id: string, content: string) =>
+    api.post(`/projects/${id}/comments`, { content }),
   delete: (id: string) => api.delete(`/projects/${id}`),
 };
 

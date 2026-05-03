@@ -13,6 +13,8 @@ export interface UserSummary {
   role?: 'ADMIN' | 'MEMBER';
 }
 
+export type ProjectStatus = 'OPEN' | 'CLOSED';
+
 export interface AuthContextType {
   user: User | null;
   token: string | null;
@@ -28,6 +30,8 @@ export interface Project {
   name: string;
   description?: string;
   adminId: string;
+  status: ProjectStatus;
+  closedAt?: string | null;
   admin: {
     id: string;
     name: string;
@@ -35,6 +39,7 @@ export interface Project {
   };
   teamMembers: TeamMember[];
   tasks: Task[];
+  comments?: ProjectComment[];
   _count?: {
     tasks: number;
   };
@@ -72,6 +77,16 @@ export interface TaskHistoryEntry {
   };
 }
 
+export interface ProjectComment {
+  id: string;
+  projectId: string;
+  authorId: string;
+  content: string;
+  createdAt: string;
+  updatedAt: string;
+  author: UserSummary;
+}
+
 export interface Task {
   id: string;
   projectId: string;
@@ -89,6 +104,8 @@ export interface Task {
     id: string;
     name: string;
     adminId?: string;
+    status?: ProjectStatus;
+    closedAt?: string | null;
   };
   history?: TaskHistoryEntry[];
 }
@@ -115,6 +132,9 @@ export interface DashboardRecentTask {
 
 export interface DashboardOverview {
   stats: {
+    totalProjects: number;
+    openProjects: number;
+    closedProjects: number;
     totalTasks: number;
     completedTasks: number;
     inProgressTasks: number;
@@ -124,4 +144,29 @@ export interface DashboardOverview {
   };
   assignedTasks: DashboardAssignedTask[];
   recentTasks: DashboardRecentTask[];
+  managedProjects: DashboardManagedProject[];
+  recentActivity: DashboardRecentActivity[];
+}
+
+export interface DashboardManagedProject {
+  id: string;
+  name: string;
+  status: ProjectStatus;
+  closedAt?: string | null;
+  totalTasks: number;
+  completedTasks: number;
+  openTasks: number;
+  memberCount: number;
+}
+
+export interface DashboardRecentActivity {
+  id: string;
+  type: 'TASK_STATUS' | 'TASK_COMMENT' | 'PROJECT_COMMENT';
+  projectId: string;
+  projectName: string;
+  taskId?: string | null;
+  taskTitle?: string | null;
+  author: string;
+  message: string;
+  createdAt: string;
 }

@@ -50,20 +50,20 @@ export default function TaskDetailPage() {
     [task]
   );
 
+  const activityHistory = useMemo(
+    () => (task?.history || []).slice(),
+    [task]
+  );
+
+  const isClosedProject = task?.project?.status === 'CLOSED';
+  const canUpdateStatus = !!task && !!user && !isClosedProject;
+  const canComment = !!task && !!user && !isClosedProject;
+
   const handleStatusChange = async (status: Task['status']) => {
     try {
       setSavingStatus(true);
       setError('');
-      const response = await taskAPI.updateStatus(taskId, status);
-      setTask((current) =>
-        current
-          ? {
-              ...current,
-              ...response.data.data,
-              history: current.history
-            }
-          : response.data.data
-      );
+      await taskAPI.updateStatus(taskId, status);
       await loadTask();
     } catch (err: any) {
       setError(
@@ -87,9 +87,9 @@ export default function TaskDetailPage() {
     try {
       setSavingComment(true);
       setError('');
-      const response = await taskAPI.addComment(taskId, comment.trim());
-      setTask(response.data.data);
+      await taskAPI.addComment(taskId, comment.trim());
       setComment('');
+      await loadTask();
     } catch (err: any) {
       setError(
         err.response?.data?.error ||
@@ -100,8 +100,6 @@ export default function TaskDetailPage() {
       setSavingComment(false);
     }
   };
-
-  const canUpdateStatus = !!task && !!user;
 
   if (loading) {
     return (
@@ -127,22 +125,35 @@ export default function TaskDetailPage() {
         <button onClick={() => router.back()} className="text-blue-600 hover:text-blue-700 mb-4">
           &larr; Back
         </button>
-        <h1 className="text-3xl font-bold text-gray-900">{task.title}</h1>
-        <p className="text-gray-600 mt-2">
-          Project:{' '}
-          {task.project ? (
-            <Link href={`/projects/${task.projectId}`} className="text-blue-600 hover:text-blue-700">
-              {task.project.name}
-            </Link>
-          ) : (
-            'Unknown project'
-          )}
-        </p>
+        <div className="flex items-start justify-between gap-4 flex-wrap">
+          <div>
+            <h1 className="text-3xl font-bold text-gray-900">{task.title}</h1>
+            <p className="text-gray-600 mt-2">
+              Project:{' '}
+              {task.project ? (
+                <Link href={`/projects/${task.projectId}`} className="text-blue-600 hover:text-blue-700">
+                  {task.project.name}
+                </Link>
+              ) : (
+                'Unknown project'
+              )}
+            </p>
+          </div>
+          <span className={`badge ${isClosedProject ? 'badge-info' : 'badge-warning'}`}>
+            {task.project?.status || 'OPEN'}
+          </span>
+        </div>
       </div>
 
       {error && (
         <div className="mb-6 p-4 bg-red-50 border border-red-200 rounded-lg text-red-700">
           {error}
+        </div>
+      )}
+
+      {isClosedProject && (
+        <div className="mb-6 p-4 bg-blue-50 border border-blue-200 rounded-lg text-blue-700">
+          This project is closed, so task status and comments are now read-only.
         </div>
       )}
 
@@ -187,9 +198,9 @@ export default function TaskDetailPage() {
                   <option value="IN_PROGRESS">IN_PROGRESS</option>
                   <option value="DONE">DONE</option>
                 </select>
-                {!canUpdateStatus && (
+                {!canUpdateStatus && !isClosedProject && (
                   <p className="text-xs text-gray-500 mt-2">
-                    You do not have permission to change this task&apos;s progress.
+                    Any project member can change this task&apos;s status.
                   </p>
                 )}
               </div>
@@ -198,17 +209,17 @@ export default function TaskDetailPage() {
 
           <div className="card">
             <h2 className="text-xl font-bold text-gray-900 mb-4">Comments</h2>
-
             <form onSubmit={handleAddComment} className="mb-6">
               <textarea
                 value={comment}
                 onChange={(e) => setComment(e.target.value)}
                 className="input min-h-28"
-                placeholder="Add a comment for the team"
-                disabled={savingComment}
+                placeholder="Add an update and tag teammates with @name"
+                disabled={!canComment || savingComment}
               />
-              <div className="mt-3">
-                <button type="submit" className="btn-primary" disabled={savingComment}>
+              <div className="mt-3 flex items-center justify-between gap-4 flex-wrap">
+                <p className="text-xs text-gray-500">Use @member-name in your comment to tag someone.</p>
+                <button type="submit" className="btn-primary" disabled={!canComment || savingComment}>
                   {savingComment ? 'Saving...' : 'Add Comment'}
                 </button>
               </div>
@@ -218,20 +229,17 @@ export default function TaskDetailPage() {
               {comments.length === 0 ? (
                 <p className="text-sm text-gray-600">No comments yet.</p>
               ) : (
-                comments
-                  .slice()
-                  .reverse()
-                  .map((entry) => (
-                    <div key={entry.id} className="border border-gray-200 rounded-lg p-4">
-                      <div className="flex items-center justify-between gap-4 mb-2">
-                        <p className="font-medium text-gray-900">{entry.user.name}</p>
-                        <p className="text-xs text-gray-500">
-                          {new Date(entry.timestamp).toLocaleString()}
-                        </p>
-                      </div>
-                      <p className="text-sm text-gray-700">{entry.newValue}</p>
+                comments.map((entry) => (
+                  <div key={entry.id} className="border border-gray-200 rounded-lg p-4">
+                    <div className="flex items-center justify-between gap-4 mb-2">
+                      <p className="font-medium text-gray-900">{entry.user.name}</p>
+                      <p className="text-xs text-gray-500">
+                        {new Date(entry.timestamp).toLocaleString()}
+                      </p>
                     </div>
-                  ))
+                    <p className="text-sm text-gray-700 whitespace-pre-wrap">{entry.newValue}</p>
+                  </div>
+                ))
               )}
             </div>
           </div>
@@ -241,27 +249,26 @@ export default function TaskDetailPage() {
           <div className="card">
             <h2 className="text-xl font-bold text-gray-900 mb-4">Activity</h2>
             <div className="space-y-3">
-              {(task.history || []).length === 0 ? (
+              {activityHistory.length === 0 ? (
                 <p className="text-sm text-gray-600">No activity recorded yet.</p>
               ) : (
-                task.history
-                  ?.slice()
-                  .reverse()
-                  .map((entry) => (
-                    <div key={entry.id} className="text-sm border-b border-gray-100 pb-3">
+                activityHistory.map((entry) => (
+                  <div key={entry.id} className="text-sm border-b border-gray-100 pb-3 last:border-b-0">
+                    <div className="flex items-center justify-between gap-4">
                       <p className="font-medium text-gray-900">{entry.user.name}</p>
-                      <p className="text-gray-600">
-                        {entry.changeType === 'COMMENT'
-                          ? 'added a comment'
-                          : `updated ${entry.changeType.toLowerCase()}`}
+                      <p className="text-xs text-gray-500">
+                        {new Date(entry.timestamp).toLocaleString()}
                       </p>
-                      {entry.changeType !== 'COMMENT' && entry.newValue && (
-                        <p className="text-gray-500 mt-1">
-                          {entry.oldValue ? `${entry.oldValue} -> ${entry.newValue}` : entry.newValue}
-                        </p>
-                      )}
                     </div>
-                  ))
+                    {entry.changeType === 'COMMENT' ? (
+                      <p className="text-gray-700 mt-2 whitespace-pre-wrap">{entry.newValue}</p>
+                    ) : (
+                      <p className="text-gray-600 mt-2">
+                        Status changed {entry.oldValue ? `${entry.oldValue} -> ${entry.newValue}` : entry.newValue}
+                      </p>
+                    )}
+                  </div>
+                ))
               )}
             </div>
           </div>

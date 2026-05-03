@@ -1,10 +1,10 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
 import { useParams, useRouter } from 'next/navigation';
 import { projectAPI, taskAPI, teamAPI } from '@/lib/api';
-import { Project, Task, UserSummary } from '@/types';
+import { Project, ProjectComment, Task, UserSummary } from '@/types';
 import { useAuth } from '@/context/AuthContext';
 
 type TaskFormState = {
@@ -14,6 +14,16 @@ type TaskFormState = {
   priority: 'LOW' | 'MEDIUM' | 'HIGH' | 'URGENT';
   dueDate: string;
   assignedUserIds: string[];
+};
+
+type ActivityEntry = {
+  id: string;
+  type: 'PROJECT_COMMENT' | 'TASK_COMMENT' | 'TASK_STATUS';
+  createdAt: string;
+  author: string;
+  message: string;
+  taskId?: string;
+  taskTitle?: string;
 };
 
 const emptyTaskForm: TaskFormState = {
@@ -45,30 +55,19 @@ export default function ProjectDetailPage() {
     role: 'MEMBER'
   });
   const [memberSubmitting, setMemberSubmitting] = useState(false);
+  const [projectComment, setProjectComment] = useState('');
+  const [commentSubmitting, setCommentSubmitting] = useState(false);
+  const [closingProject, setClosingProject] = useState(false);
 
   const isAdmin = project?.adminId === user?.id;
-
-  const loadProject = async () => {
-    const response = await projectAPI.getById(projectId);
-    setProject(response.data.data);
-  };
-
-  const loadAvailableUsers = async () => {
-    if (!isAdmin) {
-      setAvailableUsers([]);
-      return;
-    }
-
-    const response = await teamAPI.getAvailableUsers(projectId);
-    setAvailableUsers(response.data.data);
-  };
+  const isClosedProject = project?.status === 'CLOSED';
 
   const refreshProjectData = async () => {
     const response = await projectAPI.getById(projectId);
     const nextProject = response.data.data as Project;
     setProject(nextProject);
 
-    if (nextProject.adminId === user?.id) {
+    if (nextProject.adminId === user?.id && nextProject.status !== 'CLOSED') {
       const usersResponse = await teamAPI.getAvailableUsers(projectId);
       setAvailableUsers(usersResponse.data.data);
     } else {
@@ -85,7 +84,7 @@ export default function ProjectDetailPage() {
         const fetchedProject = response.data.data as Project;
         setProject(fetchedProject);
 
-        if (fetchedProject.adminId === user?.id) {
+        if (fetchedProject.adminId === user?.id && fetchedProject.status !== 'CLOSED') {
           const usersResponse = await teamAPI.getAvailableUsers(projectId);
           setAvailableUsers(usersResponse.data.data);
         } else {
@@ -105,17 +104,42 @@ export default function ProjectDetailPage() {
     ? [project.admin, ...project.teamMembers.map((member) => member.user)]
     : [];
 
-  const isTaskEditable = (task: Task) => {
-    if (!user) {
-      return false;
+  const allTasksCompleted = !!project && project.tasks.length > 0 && project.tasks.every((task) => task.status === 'DONE');
+
+  const projectActivity = useMemo<ActivityEntry[]>(() => {
+    if (!project) {
+      return [];
     }
 
-    return (
-      task.createdBy === user.id ||
-      task.assignees.some((assignment) => assignment.userId === user.id) ||
-      project?.adminId === user.id
+    const projectCommentEntries = (project.comments || []).map((comment: ProjectComment) => ({
+      id: `project-${comment.id}`,
+      type: 'PROJECT_COMMENT' as const,
+      createdAt: comment.createdAt,
+      author: comment.author.name,
+      message: comment.content
+    }));
+
+    const taskEntries = project.tasks.flatMap((task) =>
+      (task.history || []).map((entry) => ({
+        id: `task-${entry.id}`,
+        type: entry.changeType === 'COMMENT' ? 'TASK_COMMENT' as const : 'TASK_STATUS' as const,
+        createdAt: entry.timestamp,
+        author: entry.user.name,
+        message: entry.changeType === 'COMMENT'
+          ? entry.newValue || ''
+          : entry.oldValue
+            ? `${entry.oldValue} -> ${entry.newValue}`
+            : entry.newValue || '',
+        taskId: task.id,
+        taskTitle: task.title
+      }))
     );
-  };
+
+    return [...projectCommentEntries, ...taskEntries]
+      .sort((left, right) => new Date(right.createdAt).getTime() - new Date(left.createdAt).getTime());
+  }, [project]);
+
+  const isTaskEditable = () => Boolean(isAdmin && !isClosedProject);
 
   const resetTaskForm = () => {
     setTaskForm(emptyTaskForm);
@@ -125,6 +149,11 @@ export default function ProjectDetailPage() {
   };
 
   const openCreateTaskForm = () => {
+    if (isClosedProject) {
+      setTaskError('Closed projects cannot accept new tasks');
+      return;
+    }
+
     setEditingTaskId(null);
     setTaskForm(emptyTaskForm);
     setTaskError('');
@@ -132,6 +161,11 @@ export default function ProjectDetailPage() {
   };
 
   const openEditTaskForm = (task: Task) => {
+    if (isClosedProject) {
+      setTaskError('Closed projects cannot update tasks');
+      return;
+    }
+
     setEditingTaskId(task.id);
     setTaskForm({
       title: task.title,
@@ -157,6 +191,16 @@ export default function ProjectDetailPage() {
   const handleTaskSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
 
+    if (!isAdmin) {
+      setTaskError('Only the project admin can create or edit tasks');
+      return;
+    }
+
+    if (isClosedProject) {
+      setTaskError('Closed projects cannot update tasks');
+      return;
+    }
+
     if (!taskForm.title.trim()) {
       setTaskError('Task title is required');
       return;
@@ -171,7 +215,7 @@ export default function ProjectDetailPage() {
       status: taskForm.status,
       priority: taskForm.priority,
       dueDate: taskForm.dueDate || '',
-      ...(isAdmin ? { assignedUserIds: taskForm.assignedUserIds } : {})
+      assignedUserIds: taskForm.assignedUserIds
     };
 
     try {
@@ -191,6 +235,11 @@ export default function ProjectDetailPage() {
   };
 
   const handleDeleteTask = async (taskId: string) => {
+    if (isClosedProject) {
+      setError('Closed projects cannot delete tasks');
+      return;
+    }
+
     try {
       setError('');
       await taskAPI.delete(taskId);
@@ -202,6 +251,11 @@ export default function ProjectDetailPage() {
 
   const handleAddMember = async (e: React.FormEvent) => {
     e.preventDefault();
+
+    if (isClosedProject) {
+      setError('Closed projects cannot change team members');
+      return;
+    }
 
     if (!memberForm.userId) {
       setError('Please select a user to add');
@@ -223,12 +277,62 @@ export default function ProjectDetailPage() {
   };
 
   const handleRemoveMember = async (memberUserId: string) => {
+    if (isClosedProject) {
+      setError('Closed projects cannot change team members');
+      return;
+    }
+
     try {
       setError('');
       await teamAPI.removeMember(projectId, memberUserId);
       await refreshProjectData();
     } catch (err: any) {
       setError(err.response?.data?.error || 'Failed to remove team member');
+    }
+  };
+
+  const handleAddProjectComment = async (e: React.FormEvent) => {
+    e.preventDefault();
+
+    if (!projectComment.trim()) {
+      setError('Project comment is required');
+      return;
+    }
+
+    try {
+      setCommentSubmitting(true);
+      setError('');
+      const response = await projectAPI.addComment(projectId, projectComment.trim());
+      setProject(response.data.data);
+      setProjectComment('');
+    } catch (err: any) {
+      setError(err.response?.data?.error || 'Failed to add project comment');
+    } finally {
+      setCommentSubmitting(false);
+    }
+  };
+
+  const handleCloseProject = async () => {
+    if (!isAdmin) {
+      setError('Only the project admin can close the project');
+      return;
+    }
+
+    if (!allTasksCompleted) {
+      setError('All tasks must be completed before closing the project');
+      return;
+    }
+
+    try {
+      setClosingProject(true);
+      setError('');
+      const response = await projectAPI.close(projectId);
+      setProject(response.data.data);
+      setShowTaskForm(false);
+    } catch (err: any) {
+      setError(err.response?.data?.error || 'Failed to close project');
+    } finally {
+      setClosingProject(false);
     }
   };
 
@@ -256,10 +360,17 @@ export default function ProjectDetailPage() {
         <button onClick={() => router.back()} className="text-blue-600 hover:text-blue-700 mb-4">
           &larr; Back
         </button>
-        <h1 className="text-3xl font-bold text-gray-900">{project.name}</h1>
-        {project.description && (
-          <p className="text-gray-600 mt-2">{project.description}</p>
-        )}
+        <div className="flex items-start justify-between gap-4 flex-wrap">
+          <div>
+            <h1 className="text-3xl font-bold text-gray-900">{project.name}</h1>
+            {project.description && (
+              <p className="text-gray-600 mt-2">{project.description}</p>
+            )}
+          </div>
+          <span className={`badge ${project.status === 'CLOSED' ? 'badge-info' : 'badge-warning'}`}>
+            {project.status}
+          </span>
+        </div>
       </div>
 
       {(error || taskError) && (
@@ -268,25 +379,35 @@ export default function ProjectDetailPage() {
         </div>
       )}
 
+      {isClosedProject && (
+        <div className="mb-6 p-4 bg-blue-50 border border-blue-200 rounded-lg text-blue-700">
+          This project is closed. Tasks, team changes, and comments are now read-only.
+        </div>
+      )}
+
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-8 mb-8">
-        <div className="lg:col-span-2">
-          <div className="flex items-center justify-between mb-6">
+        <div className="lg:col-span-2 space-y-6">
+          <div className="flex items-center justify-between gap-4 mb-2">
             <div>
               <h2 className="text-2xl font-bold text-gray-900">Tasks</h2>
               <p className="text-sm text-gray-600 mt-1">
-                Project admins can assign tasks to one or more users and edit those assignments.
+                {isAdmin
+                  ? 'Create tasks, assign members, set priority, review updates, and close the project when everything is done.'
+                  : 'Open assigned tasks to update status and share comments with the admin.'}
               </p>
             </div>
-            <button
-              onClick={() => (showTaskForm ? resetTaskForm() : openCreateTaskForm())}
-              className="btn-primary btn-sm"
-            >
-              {showTaskForm ? 'Cancel' : 'Add Task'}
-            </button>
+            {isAdmin && !isClosedProject && (
+              <button
+                onClick={() => (showTaskForm ? resetTaskForm() : openCreateTaskForm())}
+                className="btn-primary btn-sm"
+              >
+                {showTaskForm ? 'Cancel' : 'Add Task'}
+              </button>
+            )}
           </div>
 
-          {showTaskForm && (
-            <form onSubmit={handleTaskSubmit} className="card mb-6">
+          {isAdmin && !isClosedProject && showTaskForm && (
+            <form onSubmit={handleTaskSubmit} className="card">
               <div className="space-y-4">
                 <div>
                   <label className="block text-sm font-medium text-gray-700 mb-1">
@@ -368,31 +489,25 @@ export default function ProjectDetailPage() {
                   <label className="block text-sm font-medium text-gray-700 mb-2">
                     Assigned Users
                   </label>
-                  {isAdmin ? (
-                    <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-                      {assignableUsers.map((assignableUser) => (
-                        <label
-                          key={assignableUser.id}
-                          className="flex items-center gap-3 p-3 border border-gray-200 rounded-lg"
-                        >
-                          <input
-                            type="checkbox"
-                            checked={taskForm.assignedUserIds.includes(assignableUser.id)}
-                            onChange={() => handleAssignedUserToggle(assignableUser.id)}
-                            disabled={taskSubmitting}
-                          />
-                          <div>
-                            <p className="font-medium text-gray-900">{assignableUser.name}</p>
-                            <p className="text-xs text-gray-600">{assignableUser.email}</p>
-                          </div>
-                        </label>
-                      ))}
-                    </div>
-                  ) : (
-                    <p className="text-sm text-gray-600">
-                      Only the project admin can change task assignees.
-                    </p>
-                  )}
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                    {assignableUsers.map((assignableUser) => (
+                      <label
+                        key={assignableUser.id}
+                        className="flex items-center gap-3 p-3 border border-gray-200 rounded-lg"
+                      >
+                        <input
+                          type="checkbox"
+                          checked={taskForm.assignedUserIds.includes(assignableUser.id)}
+                          onChange={() => handleAssignedUserToggle(assignableUser.id)}
+                          disabled={taskSubmitting}
+                        />
+                        <div>
+                          <p className="font-medium text-gray-900">{assignableUser.name}</p>
+                          <p className="text-xs text-gray-600">{assignableUser.email}</p>
+                        </div>
+                      </label>
+                    ))}
+                  </div>
                 </div>
 
                 <div className="flex gap-3">
@@ -464,7 +579,7 @@ export default function ProjectDetailPage() {
                       <Link href={`/tasks/${task.id}`} className="btn-secondary btn-sm">
                         Open
                       </Link>
-                      {isTaskEditable(task) && (
+                      {isTaskEditable() && (
                         <button
                           onClick={() => openEditTaskForm(task)}
                           className="btn-secondary btn-sm"
@@ -472,7 +587,7 @@ export default function ProjectDetailPage() {
                           Edit
                         </button>
                       )}
-                      {(task.createdBy === user?.id || isAdmin) && (
+                      {isAdmin && !isClosedProject && (
                         <button
                           onClick={() => handleDeleteTask(task.id)}
                           className="btn-danger btn-sm"
@@ -490,17 +605,79 @@ export default function ProjectDetailPage() {
 
         <div className="space-y-6">
           <div className="card">
-            <h3 className="text-xl font-bold text-gray-900 mb-4">Project Admin</h3>
-            <div className="p-3 bg-blue-50 rounded-lg border border-blue-100">
-              <p className="font-medium text-gray-900">{project.admin.name}</p>
-              <p className="text-xs text-gray-600">{project.admin.email}</p>
+            <h3 className="text-xl font-bold text-gray-900 mb-4">Project Status</h3>
+            <div className="space-y-3 text-sm text-gray-700">
+              <p><span className="font-medium text-gray-900">Admin:</span> {project.admin.name}</p>
+              <p><span className="font-medium text-gray-900">Tasks:</span> {project.tasks.length}</p>
+              <p><span className="font-medium text-gray-900">Completed:</span> {project.tasks.filter((task) => task.status === 'DONE').length}</p>
+              <p><span className="font-medium text-gray-900">Open:</span> {project.tasks.filter((task) => task.status !== 'DONE').length}</p>
+              {project.closedAt && (
+                <p><span className="font-medium text-gray-900">Closed On:</span> {new Date(project.closedAt).toLocaleString()}</p>
+              )}
+            </div>
+            {isAdmin && !isClosedProject && (
+              <div className="mt-4 space-y-3">
+                <button
+                  onClick={handleCloseProject}
+                  className="btn-primary w-full"
+                  disabled={!allTasksCompleted || closingProject}
+                >
+                  {closingProject ? 'Closing...' : 'Close Project'}
+                </button>
+                {!allTasksCompleted && (
+                  <p className="text-xs text-gray-500">
+                    Finish every task first, then the admin can close the project.
+                  </p>
+                )}
+              </div>
+            )}
+          </div>
+
+          <div className="card">
+            <h3 className="text-xl font-bold text-gray-900 mb-4">Project Comments</h3>
+            <form onSubmit={handleAddProjectComment} className="space-y-3 mb-6">
+              <textarea
+                value={projectComment}
+                onChange={(e) => setProjectComment(e.target.value)}
+                className="input min-h-28"
+                placeholder="Share a project update or tag @member-name"
+                disabled={commentSubmitting || isClosedProject}
+              />
+              <div className="flex items-center justify-between gap-4 flex-wrap">
+                <p className="text-xs text-gray-500">Use @member-name in comments to tag a teammate.</p>
+                <button
+                  type="submit"
+                  className="btn-primary btn-sm"
+                  disabled={commentSubmitting || isClosedProject}
+                >
+                  {commentSubmitting ? 'Saving...' : 'Add Comment'}
+                </button>
+              </div>
+            </form>
+
+            <div className="space-y-3">
+              {(project.comments || []).length === 0 ? (
+                <p className="text-sm text-gray-600">No project comments yet.</p>
+              ) : (
+                project.comments?.map((comment) => (
+                  <div key={comment.id} className="border border-gray-200 rounded-lg p-3">
+                    <div className="flex items-center justify-between gap-4 mb-2">
+                      <p className="font-medium text-gray-900">{comment.author.name}</p>
+                      <p className="text-xs text-gray-500">
+                        {new Date(comment.createdAt).toLocaleString()}
+                      </p>
+                    </div>
+                    <p className="text-sm text-gray-700 whitespace-pre-wrap">{comment.content}</p>
+                  </div>
+                ))
+              )}
             </div>
           </div>
 
           <div className="card">
             <h3 className="text-xl font-bold text-gray-900 mb-4">Team Members</h3>
 
-            {isAdmin && (
+            {isAdmin && !isClosedProject && (
               <form onSubmit={handleAddMember} className="space-y-3 mb-6">
                 <div>
                   <label className="block text-sm font-medium text-gray-700 mb-1">
@@ -558,7 +735,7 @@ export default function ProjectDetailPage() {
                     <p className="text-xs text-gray-600">{member.user.email}</p>
                     <p className="text-xs text-gray-500 mt-1">Project role: {member.role}</p>
                   </div>
-                  {isAdmin && (
+                  {isAdmin && !isClosedProject && (
                     <button
                       onClick={() => handleRemoveMember(member.userId)}
                       className="btn-danger btn-sm"
@@ -571,6 +748,39 @@ export default function ProjectDetailPage() {
 
               {project.teamMembers.length === 0 && (
                 <p className="text-gray-600 text-sm">No team members added yet.</p>
+              )}
+            </div>
+          </div>
+
+          <div className="card">
+            <h3 className="text-xl font-bold text-gray-900 mb-4">Recent Activity</h3>
+            <div className="space-y-3">
+              {projectActivity.length === 0 ? (
+                <p className="text-sm text-gray-600">No updates recorded yet.</p>
+              ) : (
+                projectActivity.map((entry) => (
+                  <div key={entry.id} className="border-b border-gray-100 pb-3 last:border-b-0">
+                    <div className="flex items-center justify-between gap-4">
+                      <p className="font-medium text-gray-900">{entry.author}</p>
+                      <p className="text-xs text-gray-500">
+                        {new Date(entry.createdAt).toLocaleString()}
+                      </p>
+                    </div>
+                    <p className="text-xs text-gray-500 mt-1">
+                      {entry.type === 'PROJECT_COMMENT'
+                        ? 'Project comment'
+                        : entry.type === 'TASK_COMMENT'
+                          ? `Task comment on ${entry.taskTitle}`
+                          : `Task status update on ${entry.taskTitle}`}
+                    </p>
+                    <p className="text-sm text-gray-700 mt-2 whitespace-pre-wrap">{entry.message}</p>
+                    {entry.taskId && (
+                      <Link href={`/tasks/${entry.taskId}`} className="text-sm text-blue-600 hover:text-blue-700 mt-2 inline-block">
+                        Open Task
+                      </Link>
+                    )}
+                  </div>
+                ))
               )}
             </div>
           </div>

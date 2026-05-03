@@ -1,5 +1,5 @@
 import { Response } from 'express';
-import { PrismaClient } from '@prisma/client';
+import { PrismaClient, ProjectStatus } from '@prisma/client';
 import { AuthRequest } from '../types';
 import { sendResponse } from '../utils/helpers';
 import { AppError } from '../middleware/errorHandler';
@@ -76,6 +76,10 @@ export const addTeamMember = async (req: AuthRequest, res: Response) => {
       throw new AppError(403, 'Only project admin can add team members');
     }
 
+    if (project.status === ProjectStatus.CLOSED) {
+      throw new AppError(400, 'Closed projects cannot be changed');
+    }
+
     const userExists = await prisma.user.findUnique({
       where: { id: userId }
     });
@@ -134,6 +138,10 @@ export const removeTeamMember = async (req: AuthRequest, res: Response) => {
 
     if (project.adminId !== req.user.id) {
       throw new AppError(403, 'Only project admin can remove team members');
+    }
+
+    if (project.status === ProjectStatus.CLOSED) {
+      throw new AppError(400, 'Closed projects cannot be changed');
     }
 
     const member = await prisma.teamMember.findFirst({

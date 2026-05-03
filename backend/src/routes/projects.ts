@@ -4,7 +4,9 @@ import {
   createProject,
   getProjectById,
   updateProject,
-  deleteProject
+  deleteProject,
+  addProjectComment,
+  closeProject
 } from '../controllers/projectController';
 import { authMiddleware, adminMiddleware } from '../middleware/auth';
 import { asyncHandler } from '../middleware/errorHandler';
@@ -18,6 +20,8 @@ router.get('/', authMiddleware, asyncHandler(getProjects));
 router.post('/', authMiddleware, adminMiddleware, asyncHandler(createProject));
 router.get('/:id', authMiddleware, asyncHandler(getProjectById));
 router.put('/:id', authMiddleware, adminMiddleware, asyncHandler(updateProject));
+router.patch('/:id/close', authMiddleware, adminMiddleware, asyncHandler(closeProject));
+router.post('/:id/comments', authMiddleware, asyncHandler(addProjectComment));
 router.delete('/:id', authMiddleware, adminMiddleware, asyncHandler(deleteProject));
 
 // Team member routes

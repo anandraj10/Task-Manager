@@ -1,5 +1,5 @@
+import { ProjectStatus, PrismaClient } from '@prisma/client';
 import { Response } from 'express';
-import { PrismaClient } from '@prisma/client';
 import { AuthRequest } from '../types';
 import { sendResponse } from '../utils/helpers';
 import { AppError } from '../middleware/errorHandler';
@@ -12,93 +12,196 @@ export const getDashboardOverview = async (req: AuthRequest, res: Response) => {
       throw new AppError(401, 'Not authenticated');
     }
 
-    // Get projects for this user
-    const userProjects = await prisma.project.findMany({
+    const accessibleProjects = await prisma.project.findMany({
       where: {
         OR: [
           { adminId: req.user.id },
           { teamMembers: { some: { userId: req.user.id } } }
         ]
       },
-      select: { id: true }
-    });
-
-    const projectIds = userProjects.map(p => p.id);
-
-    // Get all tasks in user's projects
-    const allTasks = await prisma.task.findMany({
-      where: { projectId: { in: projectIds } }
-    });
-
-    // Get tasks assigned to user
-    const assignedTasks = await prisma.task.findMany({
-      where: {
-        assignees: {
-          some: { userId: req.user.id }
-        },
-        projectId: { in: projectIds }
-      },
-      include: {
-        project: { select: { name: true } }
+      select: {
+        id: true,
+        name: true,
+        status: true,
+        closedAt: true
       }
     });
 
-    // Calculate stats
-    const totalTasks = allTasks.length;
-    const completedTasks = allTasks.filter(t => t.status === 'DONE').length;
-    const inProgressTasks = allTasks.filter(t => t.status === 'IN_PROGRESS').length;
-    const todoTasks = allTasks.filter(t => t.status === 'TODO').length;
+    const managedProjects = req.user.role === 'ADMIN'
+      ? await prisma.project.findMany({
+          where: { adminId: req.user.id },
+          include: {
+            teamMembers: {
+              select: { id: true }
+            },
+            tasks: {
+              select: { id: true, status: true }
+            }
+          },
+          orderBy: { updatedAt: 'desc' }
+        })
+      : [];
+
+    const accessibleProjectIds = accessibleProjects.map((project) => project.id);
+    const managedProjectIds = managedProjects.map((project) => project.id);
+    const activityProjectIds = managedProjectIds.length > 0 ? managedProjectIds : accessibleProjectIds;
+
+    const allTasks = accessibleProjectIds.length > 0
+      ? await prisma.task.findMany({
+          where: { projectId: { in: accessibleProjectIds } }
+        })
+      : [];
+
+    const assignedTasks = accessibleProjectIds.length > 0
+      ? await prisma.task.findMany({
+          where: {
+            assignees: {
+              some: { userId: req.user.id }
+            },
+            projectId: { in: accessibleProjectIds }
+          },
+          include: {
+            project: { select: { name: true } }
+          },
+          orderBy: { updatedAt: 'desc' }
+        })
+      : [];
+
+    const recentTasks = activityProjectIds.length > 0
+      ? await prisma.task.findMany({
+          where: { projectId: { in: activityProjectIds } },
+          include: {
+            project: { select: { name: true } },
+            assignees: {
+              include: {
+                user: { select: { name: true } }
+              }
+            },
+            creator: { select: { name: true } }
+          },
+          orderBy: { updatedAt: 'desc' },
+          take: 10
+        })
+      : [];
+
+    const taskHistory = activityProjectIds.length > 0
+      ? await prisma.taskHistory.findMany({
+          where: {
+            task: {
+              projectId: { in: activityProjectIds }
+            }
+          },
+          include: {
+            task: {
+              select: {
+                id: true,
+                title: true,
+                projectId: true,
+                project: {
+                  select: { name: true }
+                }
+              }
+            },
+            user: {
+              select: { id: true, name: true }
+            }
+          },
+          orderBy: { timestamp: 'desc' },
+          take: 20
+        })
+      : [];
+
+    const projectComments = activityProjectIds.length > 0
+      ? await prisma.projectComment.findMany({
+          where: { projectId: { in: activityProjectIds } },
+          include: {
+            project: {
+              select: { id: true, name: true }
+            },
+            author: {
+              select: { id: true, name: true }
+            }
+          },
+          orderBy: { createdAt: 'desc' },
+          take: 20
+        })
+      : [];
 
     const today = new Date();
     today.setHours(0, 0, 0, 0);
 
-    const overdueTasks = allTasks.filter(
-      t => t.dueDate && new Date(t.dueDate) < today && t.status !== 'DONE'
-    ).length;
-
-    // Get recent tasks
-    const recentTasks = await prisma.task.findMany({
-      where: { projectId: { in: projectIds } },
-      include: {
-        project: { select: { name: true } },
-        assignees: {
-          include: {
-            user: { select: { name: true } }
-          }
-        },
-        creator: { select: { name: true } }
-      },
-      orderBy: { createdAt: 'desc' },
-      take: 5
-    });
-
     const overview = {
       stats: {
-        totalTasks,
-        completedTasks,
-        inProgressTasks,
-        todoTasks,
-        overdueTasks,
+        totalProjects: accessibleProjects.length,
+        openProjects: accessibleProjects.filter((project) => project.status === ProjectStatus.OPEN).length,
+        closedProjects: accessibleProjects.filter((project) => project.status === ProjectStatus.CLOSED).length,
+        totalTasks: allTasks.length,
+        completedTasks: allTasks.filter((task) => task.status === 'DONE').length,
+        inProgressTasks: allTasks.filter((task) => task.status === 'IN_PROGRESS').length,
+        todoTasks: allTasks.filter((task) => task.status === 'TODO').length,
+        overdueTasks: allTasks.filter(
+          (task) => task.dueDate && new Date(task.dueDate) < today && task.status !== 'DONE'
+        ).length,
         assignedToYou: assignedTasks.length
       },
-      assignedTasks: assignedTasks.map(t => ({
-        id: t.id,
-        title: t.title,
-        status: t.status,
-        priority: t.priority,
-        projectName: t.project.name,
-        dueDate: t.dueDate
+      assignedTasks: assignedTasks.map((task) => ({
+        id: task.id,
+        title: task.title,
+        status: task.status,
+        priority: task.priority,
+        projectName: task.project.name,
+        dueDate: task.dueDate
       })),
-      recentTasks: recentTasks.map(t => ({
-        id: t.id,
-        title: t.title,
-        status: t.status,
-        priority: t.priority,
-        projectName: t.project.name,
-        assignees: t.assignees.map((assignee) => assignee.user.name),
-        creator: t.creator.name,
-        createdAt: t.createdAt
-      }))
+      recentTasks: recentTasks.map((task) => ({
+        id: task.id,
+        title: task.title,
+        status: task.status,
+        priority: task.priority,
+        projectName: task.project.name,
+        assignees: task.assignees.map((assignee) => assignee.user.name),
+        creator: task.creator.name,
+        createdAt: task.createdAt
+      })),
+      managedProjects: managedProjects.map((project) => ({
+        id: project.id,
+        name: project.name,
+        status: project.status,
+        closedAt: project.closedAt,
+        totalTasks: project.tasks.length,
+        completedTasks: project.tasks.filter((task) => task.status === 'DONE').length,
+        openTasks: project.tasks.filter((task) => task.status !== 'DONE').length,
+        memberCount: project.teamMembers.length
+      })),
+      recentActivity: [
+        ...taskHistory.map((entry) => ({
+          id: entry.id,
+          type: entry.changeType === 'COMMENT' ? 'TASK_COMMENT' : 'TASK_STATUS',
+          projectId: entry.task.projectId,
+          projectName: entry.task.project.name,
+          taskId: entry.task.id,
+          taskTitle: entry.task.title,
+          author: entry.user.name,
+          message: entry.changeType === 'COMMENT'
+            ? entry.newValue || ''
+            : entry.oldValue
+              ? `${entry.oldValue} -> ${entry.newValue}`
+              : entry.newValue || '',
+          createdAt: entry.timestamp
+        })),
+        ...projectComments.map((comment) => ({
+          id: comment.id,
+          type: 'PROJECT_COMMENT',
+          projectId: comment.projectId,
+          projectName: comment.project.name,
+          taskId: null,
+          taskTitle: null,
+          author: comment.author.name,
+          message: comment.content,
+          createdAt: comment.createdAt
+        }))
+      ]
+        .sort((left, right) => new Date(right.createdAt).getTime() - new Date(left.createdAt).getTime())
+        .slice(0, 12)
     };
 
     res.status(200).json(sendResponse(true, 'Dashboard overview retrieved', overview));

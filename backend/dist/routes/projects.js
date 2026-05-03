@@ -12,6 +12,8 @@ router.get('/', auth_1.authMiddleware, (0, errorHandler_1.asyncHandler)(projectC
 router.post('/', auth_1.authMiddleware, auth_1.adminMiddleware, (0, errorHandler_1.asyncHandler)(projectController_1.createProject));
 router.get('/:id', auth_1.authMiddleware, (0, errorHandler_1.asyncHandler)(projectController_1.getProjectById));
 router.put('/:id', auth_1.authMiddleware, auth_1.adminMiddleware, (0, errorHandler_1.asyncHandler)(projectController_1.updateProject));
+router.patch('/:id/close', auth_1.authMiddleware, auth_1.adminMiddleware, (0, errorHandler_1.asyncHandler)(projectController_1.closeProject));
+router.post('/:id/comments', auth_1.authMiddleware, (0, errorHandler_1.asyncHandler)(projectController_1.addProjectComment));
 router.delete('/:id', auth_1.authMiddleware, auth_1.adminMiddleware, (0, errorHandler_1.asyncHandler)(projectController_1.deleteProject));
 // Team member routes
 router.get('/:projectId/members', auth_1.authMiddleware, (0, errorHandler_1.asyncHandler)(teamController_1.getTeamMembers));

@@ -72,9 +72,14 @@ export default function ProjectsPage() {
               <div className="card hover:shadow-lg transition-shadow cursor-pointer h-full">
                 <div className="flex items-start justify-between mb-3">
                   <h3 className="text-xl font-bold text-gray-900 flex-1">{project.name}</h3>
-                  {project.adminId === user?.id && (
-                    <span className="badge-info text-xs">Admin</span>
-                  )}
+                  <div className="flex items-center gap-2">
+                    {project.adminId === user?.id && (
+                      <span className="badge-info text-xs">Admin</span>
+                    )}
+                    <span className={`text-xs ${project.status === 'CLOSED' ? 'badge-info' : 'badge-warning'}`}>
+                      {project.status}
+                    </span>
+                  </div>
                 </div>
                 {project.description && (
                   <p className="text-gray-600 text-sm mb-4 line-clamp-2">

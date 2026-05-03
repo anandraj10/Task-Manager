@@ -26,6 +26,11 @@ const taskDetailsInclude = {
         }
     }
 };
+const ensureProjectOpen = (status, message = 'This project is closed') => {
+    if (status === client_1.ProjectStatus.CLOSED) {
+        throw new errorHandler_1.AppError(400, message);
+    }
+};
 const getTaskAccessState = async (taskId, userId) => {
     const task = await prisma.task.findUnique({
         where: { id: taskId },
@@ -164,8 +169,9 @@ const createTask = async (req, res) => {
             throw new errorHandler_1.AppError(400, 'Task title is required');
         }
         const project = await getProjectWithAccess(projectId, userId);
-        if (assignedUserIds !== undefined && project.adminId !== userId) {
-            throw new errorHandler_1.AppError(403, 'Only the project admin can assign users to a task');
+        ensureProjectOpen(project.status, 'Closed projects cannot accept new tasks');
+        if (project.adminId !== userId) {
+            throw new errorHandler_1.AppError(403, 'Only the project admin can create tasks');
         }
         const validAssignedUserIds = await validateAssignedUsers(projectId, project.adminId, assignedUserIds);
         const task = await prisma.task.create({
@@ -242,8 +248,9 @@ const updateTask = async (req, res) => {
         const taskId = req.params.taskId;
         const userId = req.user.id;
         const { title, description, status, priority, assignedUserIds, dueDate } = req.body;
-        const { task, isProjectAdmin, isCreator, isAssignee } = await getTaskAccessState(taskId, userId);
-        const canUpdate = isCreator || isAssignee || isProjectAdmin;
+        const { task, isProjectAdmin } = await getTaskAccessState(taskId, userId);
+        const canUpdate = isProjectAdmin;
+        ensureProjectOpen(task.project.status, 'Closed projects cannot update tasks');
         if (!canUpdate) {
             throw new errorHandler_1.AppError(403, 'You do not have permission to update this task');
         }
@@ -305,6 +312,7 @@ const updateTaskStatus = async (req, res) => {
         }
         const { task, isProjectMember } = await getTaskAccessState(taskId, userId);
         const canUpdate = isProjectMember;
+        ensureProjectOpen(task.project.status, 'Closed projects cannot update task status');
         if (!canUpdate) {
             throw new errorHandler_1.AppError(403, 'You do not have permission to update this task');
         }
@@ -348,7 +356,8 @@ const deleteTask = async (req, res) => {
         if (!task) {
             throw new errorHandler_1.AppError(404, 'Task not found');
         }
-        const canDelete = task.createdBy === userId || task.project.adminId === userId;
+        const canDelete = task.project.adminId === userId;
+        ensureProjectOpen(task.project.status, 'Closed projects cannot delete tasks');
         if (!canDelete) {
             throw new errorHandler_1.AppError(403, 'You do not have permission to delete this task');
         }
@@ -378,7 +387,8 @@ const addTaskComment = async (req, res) => {
         if (!comment) {
             throw new errorHandler_1.AppError(400, 'Comment is required');
         }
-        const { isProjectMember } = await getTaskAccessState(taskId, userId);
+        const { task, isProjectMember } = await getTaskAccessState(taskId, userId);
+        ensureProjectOpen(task.project.status, 'Closed projects cannot accept new comments');
         if (!isProjectMember) {
             throw new errorHandler_1.AppError(403, 'You do not have permission to comment on this task');
         }
@@ -388,11 +398,11 @@ const addTaskComment = async (req, res) => {
             changeType: 'COMMENT',
             newValue: comment
         });
-        const task = await prisma.task.findUnique({
+        const updatedTask = await prisma.task.findUnique({
             where: { id: taskId },
             include: taskDetailsInclude
         });
-        res.status(201).json((0, helpers_1.sendResponse)(true, 'Comment added successfully', task));
+        res.status(201).json((0, helpers_1.sendResponse)(true, 'Comment added successfully', updatedTask));
     }
     catch (error) {
         if (error instanceof errorHandler_1.AppError) {
